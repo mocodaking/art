@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Art Mode</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#eee;font-family:system-ui,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:4vmin;box-sizing:border-box}
+#stage img{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 0 0 1.2vmin #1a1a1a,0 0 0 1.6vmin #3a3326,0 1vmin 4vmin #000;opacity:0;transition:opacity 2s}
+#stage img.on{opacity:1}
+#info{position:fixed;left:0;right:0;bottom:0;padding:5vmin 6vmin calc(4vmin + env(safe-area-inset-bottom,0px));background:linear-gradient(transparent,rgba(0,0,0,.88));opacity:0;transition:opacity 1.5s;pointer-events:none;font-size:15px;line-height:1.45}
+#info.on{opacity:1}
+#info b{display:block;font-size:18px;margin-bottom:2px}
+#info small{color:#aaa}
+#clock{position:fixed;top:calc(2vmin + env(safe-area-inset-top,0px));right:4vmin;font-size:14px;color:#888;font-variant-numeric:tabular-nums}
+#menu{position:fixed;inset:0;background:rgba(0,0,0,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:5}
+#menu.hide{display:none}
+button{background:#2b2b2b;color:#fff;border:1px solid #555;border-radius:10px;padding:12px 18px;font-size:16px;min-width:230px}
+button.p{background:#8a6d2b;border-color:#b89440}
+#msg{font-size:13px;color:#999;max-width:80vw;text-align:center}
+</style>
+</head>
+<body>
+<div id="stage"><img id="img" alt=""></div>
+<div id="status" style="position:fixed;top:50%;left:0;right:0;text-align:center;padding:0 8vw;font-size:14px;color:#c9a14a;transform:translateY(-50%);pointer-events:none"></div>
+<div id="clock"></div>
+<div id="info"></div>
+<div id="menu">
+  <h2 style="margin:0">Art Mode</h2>
+  <button class="p" id="start">▶ Bắt đầu</button>
+  <button id="brief">🔊 Đọc bản tin ngay</button>
+  <button id="fs">⛶ Toàn màn hình</button>
+  <div id="msg">Chạm vào màn hình bất kỳ lúc nào để mở lại menu này.<br>Bản tin tự đọc lúc 5:30 sáng nếu trang đang mở.</div>
+</div>
+<script>
+const INTERVAL = 60000;      // đổi tranh mỗi 60s
+const FACT_EVERY = 4;        // cứ 4 tranh hiện thông tin 1 lần
+const FACT_MS = 15000;       // hiện thông tin trong 15s
+const BRIEF_HOUR = 5, BRIEF_MIN = 30;
+const TERMS = ['monet','van gogh','impressionism','landscape','renaissance','cézanne','seurat','hokusai','japanese print','still life','sunset','portrait','degas','renoir','turner','seascape'];
+const FIELDS = 'id,title,artist_display,date_display,image_id,short_description,medium_display,place_of_origin';
+const $ = id => document.getElementById(id);
+let queue = [], count = 0, started = false, briefDoneDay = '', timer;
+
+const strip = h => (h||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
+const imgUrl = a => `https://www.artic.edu/iiif/2/${a.image_id}/full/1686,/0/default.jpg`;
+
+async function refill(){
+  const t = TERMS[Math.floor(Math.random()*TERMS.length)];
+  const page = 1 + Math.floor(Math.random()*3);
+  const url = `https://api.artic.edu/api/v1/artworks/search?q=${encodeURIComponent(t)}&query%5Bterm%5D%5Bis_public_domain%5D=true&limit=40&page=${page}&fields=${FIELDS}`;
+  try{
+    $('status').textContent = 'Đang tải tranh…';
+    const ctl = new AbortController(); const to = setTimeout(()=>ctl.abort(), 15000);
+    const r = await fetch(url, {signal: ctl.signal}); clearTimeout(to);
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const j = await r.json();
+    const list = (j.data||[]).filter(a=>a.image_id);
+    list.sort(()=>Math.random()-.5);
+    queue.push(...list);
+    $('status').textContent = list.length ? '' : 'API trả về 0 tranh, thử lại…';
+  }catch(e){ $('status').textContent = 'Lỗi tải danh sách tranh: ' + e.message + ' (thử lại sau 10s)'; }
+}
+
+function preload(src){ return new Promise(res=>{ const i=new Image(); i.onload=()=>res(true); i.onerror=()=>res(false); i.src=src; }); }
+
+async function next(){
+  if(queue.length < 3) await refill();
+  const a = queue.shift();
+  if(!a){ setTimeout(next, 10000); return; }
+  const src = imgUrl(a);
+  if(!(await preload(src))){ $('status').textContent = 'Ảnh không tải được, thử tranh khác…'; return next(); }
+  $('status').textContent = '';
+  const img = $('img');
+  img.classList.remove('on');
+  setTimeout(()=>{
+    img.src = src; img.classList.add('on');
+    count++;
+    if(count % FACT_EVERY === 1) showInfo(a);
+  }, 1200);
+}
+
+function showInfo(a){
+  const fact = strip(a.short_description);
+  const meta = [a.date_display, a.medium_display, a.place_of_origin].filter(Boolean).join(' · ');
+  $('info').innerHTML = `<b>${a.title||''}</b>${strip(a.artist_display).replace(/\n/g,' ')}<br><small>${meta}</small>` + (fact? `<br><br>${fact.slice(0,320)}${fact.length>320?'…':''}`:'');
+  $('info').classList.add('on');
+  setTimeout(()=>$('info').classList.remove('on'), FACT_MS);
+}
+
+/* ---- Bản tin sáng ---- */
+const WMO = {0:'trời quang',1:'ít mây',2:'có mây',3:'nhiều mây',45:'có sương mù',48:'sương mù',51:'mưa phùn nhẹ',53:'mưa phùn',55:'mưa phùn dày',61:'mưa nhẹ',63:'mưa vừa',65:'mưa to',80:'mưa rào nhẹ',81:'mưa rào',82:'mưa rào to',95:'có dông',96:'dông kèm mưa đá',99:'dông mạnh'};
+
+function getPos(){
+  return new Promise(res=>{
+    const fb={lat:21.03,lon:105.85,name:'Hà Nội'};
+    if(!navigator.geolocation) return res(fb);
+    navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lon:p.coords.longitude,name:'chỗ bạn'}),()=>res(fb),{timeout:8000});
+  });
+}
+
+async function weatherText(){
+  try{
+    const p = await getPos();
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1`);
+    const j = await r.json();
+    const c = j.current, d = j.daily;
+    return `Thời tiết ${p.name}: hiện ${Math.round(c.temperature_2m)} độ, ${WMO[c.weather_code]||'không rõ'}. Hôm nay thấp nhất ${Math.round(d.temperature_2m_min[0])}, cao nhất ${Math.round(d.temperature_2m_max[0])} độ, khả năng mưa ${d.precipitation_probability_max[0]} phần trăm.`;
+  }catch(e){ return 'Không lấy được thời tiết.'; }
+}
+
+async function goldText(){
+  try{
+    const [g,f] = await Promise.all([
+      fetch('https://api.gold-api.com/price/XAU').then(r=>r.json()),
+      fetch('https://open.er-api.com/v6/latest/USD').then(r=>r.json())
+    ]);
+    const usdOz = g.price, vnd = f.rates.VND;
+    const luong = usdOz/31.1035*37.5*vnd;           // 1 lượng = 37.5g
+    const tr = (luong/1e6).toFixed(1).replace('.',',');
+    return `Giá vàng thế giới ${Math.round(usdOz)} đô một ounce, quy đổi khoảng ${tr} triệu đồng một lượng. Giá SJC trong nước thường cao hơn.`;
+  }catch(e){ return 'Không lấy được giá vàng.'; }
+}
+
+async function briefing(){
+  const now = new Date();
+  const [w,g] = await Promise.all([weatherText(), goldText()]);
+  const text = `Chào buổi sáng. ${w} ${g}`;
+  $('info').innerHTML = `<b>Bản tin sáng</b>${text}`;
+  $('info').classList.add('on');
+  setTimeout(()=>$('info').classList.remove('on'), 25000);
+  if('speechSynthesis' in window){
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang='vi-VN'; u.rate=.95;
+    speechSynthesis.speak(u);
+  }
+}
+
+function tick(){
+  const n = new Date();
+  $('clock').textContent = n.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'});
+  const day = n.toDateString();
+  if(started && n.getHours()===BRIEF_HOUR && n.getMinutes()>=BRIEF_MIN && briefDoneDay!==day){
+    briefDoneDay = day; briefing();
+  }
+}
+
+/* ---- Điều khiển ---- */
+async function wake(){ try{ if('wakeLock' in navigator) await navigator.wakeLock.request('screen'); }catch(e){} }
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && started) wake(); });
+
+$('start').onclick = async ()=>{
+  $('menu').classList.add('hide'); wake();
+  if(!started){ started = true; await next(); timer = setInterval(next, INTERVAL); }
+};
+$('brief').onclick = ()=>{ $('menu').classList.add('hide'); briefing(); };
+$('fs').onclick = ()=>{ document.documentElement.requestFullscreen?.(); $('menu').classList.add('hide'); };
+$('stage').onclick = ()=>$('menu').classList.remove('hide');
+setInterval(tick, 20000); tick();
+</script>
+</body>
+</html>
