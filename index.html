@@ -29,6 +29,7 @@ button.p{background:#8a6d2b;border-color:#b89440}
 <div id="menu">
   <h2 style="margin:0">Art Mode</h2>
   <button class="p" id="start">▶ Bắt đầu</button>
+  <button id="mode"></button>
   <button id="brief">🔊 Đọc bản tin ngay</button>
   <button id="fs">⛶ Toàn màn hình</button>
   <div id="msg">Chạm vào màn hình bất kỳ lúc nào để mở lại menu này.<br>Bản tin tự đọc lúc 5:30 sáng nếu trang đang mở.</div>
@@ -42,6 +43,9 @@ const BRIEF_HOUR = 5, BRIEF_MIN = 30;
 const TERMS = ['monet','van gogh','impressionism','landscape','renaissance','cézanne','seurat','hokusai','japanese print','still life','sunset','portrait','degas','renoir','turner','seascape'];
 const FIELDS = 'id,title,artist_display,date_display,image_id,short_description,medium_display,place_of_origin';
 const $ = id => document.getElementById(id);
+let MODE = 'art'; try{ MODE = localStorage.getItem('mode')||'art'; }catch(e){}
+const MODES = {art:'🖼 Chế độ: Tranh', football:'⚽ Chế độ: Bóng đá', mix:'🔀 Chế độ: Xen kẽ'};
+const FB_TERMS = ['Giải vô địch bóng đá thế giới','Chung kết Cúp C1 châu Âu','Quả bóng vàng','sân vận động bóng đá nổi tiếng','derby bóng đá','câu lạc bộ bóng đá lịch sử','huấn luyện viên bóng đá nổi tiếng','kỷ lục bóng đá','Giải vô địch bóng đá châu Âu','Copa América','cầu thủ bóng đá huyền thoại','Premier League','La Liga','Serie A','đội tuyển bóng đá quốc gia','Cúp C1 châu Âu','Bóng đá Việt Nam','AFF Cup'];
 let queue = [], count = 0, started = false, briefDoneDay = '', timer;
 
 const strip = h => (h||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
@@ -49,7 +53,25 @@ const imgUrl = a => `https://www.artic.edu/iiif/2/${a.image_id}/full/1686,/0/def
 
 const CATS = ['Featured pictures of paintings from France','Featured pictures of paintings from Italy','Featured pictures of paintings from Spain','Featured pictures of paintings from Switzerland','Featured pictures of Christian paintings','Featured pictures of art','Featured pictures of paintings by Leonardo da Vinci'];
 const cont = {};
+async function refillFootball(){
+  const t = FB_TERMS[Math.floor(Math.random()*FB_TERMS.length)];
+  const off = Math.floor(Math.random()*40);
+  const url = 'https://vi.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=20&gsroffset='+off+'&gsrsearch='+encodeURIComponent(t)+'&prop=extracts|pageimages&exintro=1&explaintext=1&exchars=550&exlimit=20&piprop=thumbnail&pithumbsize=1400';
+  try{
+    $('status').textContent = 'Đang tải…';
+    const ctl = new AbortController(); const to = setTimeout(()=>ctl.abort(), 15000);
+    const r = await fetch(url, {signal: ctl.signal}); clearTimeout(to);
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const j = await r.json();
+    const list = Object.values((j.query||{}).pages||{}).filter(p=>p.thumbnail && (p.extract||'').length>120)
+      .map(p=>({src:p.thumbnail.source, title:p.title, artist:'⚽ Bóng đá', meta:'', fact:strip(p.extract), any:true, sport:true}));
+    list.sort(()=>Math.random()-.5);
+    queue.push(...list);
+    $('status').textContent = list.length ? '' : 'Không có kết quả, thử lại…';
+  }catch(e){ $('status').textContent = 'v4 · Lỗi: ' + e.message + ' · đang kiểm tra mạng…'; diag(); }
+}
 async function refill(){
+  if(MODE==='football' || (MODE==='mix' && Math.random()<.5)) return refillFootball();
   const cat = CATS[Math.floor(Math.random()*CATS.length)];
   let url = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=categorymembers&gcmtype=file&gcmlimit=40&gcmtitle=' + encodeURIComponent('Category:'+cat) + '&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1600' + (cont[cat]?'&gcmcontinue='+encodeURIComponent(cont[cat]):'');
   try{
@@ -81,29 +103,31 @@ async function diag(){
   $('status').innerHTML = 'v3 · Kết quả kiểm tra mạng:<br>' + out.join(' · ') + '<br>(chụp màn hình gửi tao)';
 }
 
-function preload(src){ return new Promise(res=>{ const i=new Image(); i.onload=()=>res(i.naturalWidth/i.naturalHeight >= MIN_RATIO); i.onerror=()=>res(false); i.src=src; }); }
+function preload(src, any){ return new Promise(res=>{ const i=new Image(); i.onload=()=>res(any || i.naturalWidth/i.naturalHeight >= MIN_RATIO); i.onerror=()=>res(false); i.src=src; }); }
 
 async function next(){
   if(queue.length < 3) await refill();
   const a = queue.shift();
   if(!a){ setTimeout(next, 10000); return; }
   const src = a.src;
-  if(!(await preload(src))){ $('status').textContent = 'Bỏ qua tranh dọc/vuông, lấy tranh khác…'; return next(); }
+  if(!(await preload(src, a.any))){ $('status').textContent = 'Bỏ qua tranh dọc/vuông, lấy tranh khác…'; return next(); }
   $('status').textContent = '';
   const img = $('img');
   img.classList.remove('on');
   setTimeout(()=>{
     img.src = src; img.classList.add('on');
     count++;
-    if(count % FACT_EVERY === 1) showInfo(a);
+    if(a.sport || count % FACT_EVERY === 1) showInfo(a);
   }, 1200);
 }
 
 function showInfo(a){
   const fact = a.fact||'';
-  $('info').innerHTML = `<b>${a.title}</b>${(a.artist||'').slice(0,120)}<br><small>${a.meta||''}</small>` + (fact? `<br><br>${fact.slice(0,320)}${fact.length>320?'…':''}`:'');
+  const max = a.sport ? 550 : 320;
+  $('info').innerHTML = `<b>${a.title}</b>${(a.artist||'').slice(0,120)}<br><small>${a.meta||''}</small>` + (fact? `<br><br>${fact.slice(0,max)}${fact.length>max?'…':''}`:'');
   $('info').classList.add('on');
-  setTimeout(()=>$('info').classList.remove('on'), FACT_MS);
+  const ms = a.sport ? INTERVAL-4000 : FACT_MS;
+  setTimeout(()=>$('info').classList.remove('on'), ms);
 }
 
 /* ---- Bản tin sáng ---- */
@@ -171,6 +195,12 @@ document.addEventListener('visibilitychange',()=>{ if(!document.hidden && starte
 $('start').onclick = async ()=>{
   $('menu').classList.add('hide'); wake();
   if(!started){ started = true; await next(); timer = setInterval(next, INTERVAL); }
+};
+$('mode').textContent = MODES[MODE];
+$('mode').onclick = ()=>{
+  const keys = Object.keys(MODES); MODE = keys[(keys.indexOf(MODE)+1)%keys.length];
+  try{ localStorage.setItem('mode', MODE); }catch(e){}
+  $('mode').textContent = MODES[MODE]; queue = [];
 };
 $('brief').onclick = ()=>{ $('menu').classList.add('hide'); briefing(); };
 $('fs').onclick = ()=>{ document.documentElement.requestFullscreen?.(); $('menu').classList.add('hide'); };
