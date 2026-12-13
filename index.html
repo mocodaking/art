@@ -34,6 +34,7 @@ button.p{background:#8a6d2b;border-color:#b89440}
   <div id="msg">Chạm vào màn hình bất kỳ lúc nào để mở lại menu này.<br>Bản tin tự đọc lúc 5:30 sáng nếu trang đang mở.</div>
 </div>
 <script>
+const MIN_RATIO = 1.3;      // chỉ lấy tranh ngang (rộng/cao >= 1.3)
 const INTERVAL = 60000;      // đổi tranh mỗi 60s
 const FACT_EVERY = 4;        // cứ 4 tranh hiện thông tin 1 lần
 const FACT_MS = 15000;       // hiện thông tin trong 15s
@@ -60,7 +61,7 @@ async function refill(){
     cont[cat] = j.continue ? j.continue.gcmcontinue : '';
     const pages = Object.values((j.query||{}).pages||{});
     const list = pages.map(p=>{
-      const ii = (p.imageinfo||[])[0]; if(!ii||!ii.thumburl) return null;
+      const ii = (p.imageinfo||[])[0]; if(!ii||!ii.thumburl) return null; if(ii.thumbwidth && ii.thumbheight && ii.thumbwidth/ii.thumbheight < MIN_RATIO) return null;
       const m = ii.extmetadata||{}; const v = k => strip((m[k]||{}).value);
       if(!/\.(jpe?g|png)$/i.test(p.title)) return null;
       return {src: ii.thumburl, title: v('ObjectName')||p.title.replace(/^File:/,'').replace(/\.\w+$/,''), artist: v('Artist'), meta: v('DateTimeOriginal'), fact: v('ImageDescription')};
@@ -68,17 +69,26 @@ async function refill(){
     list.sort(()=>Math.random()-.5);
     queue.push(...list);
     $('status').textContent = list.length ? '' : 'Danh mục trống, thử lại…';
-  }catch(e){ $('status').textContent = 'Lỗi tải danh sách tranh: ' + e.message + ' (thử lại sau 10s)'; }
+  }catch(e){ $('status').textContent = 'v3 · Lỗi: ' + e.message + ' · đang kiểm tra mạng…'; diag(); }
+}
+async function diag(){
+  const hosts = {'wikimedia':'https://commons.wikimedia.org/w/api.php','upload.wikimedia':'https://upload.wikimedia.org/','artic':'https://api.artic.edu/api/v1/artworks?limit=1','open-meteo':'https://api.open-meteo.com/v1/forecast?latitude=21&longitude=105&current=temperature_2m','github':'https://api.github.com/','google':'https://www.google.com/generate_204'};
+  const out = [];
+  for(const [k,u] of Object.entries(hosts)){
+    try{ const c=new AbortController(); setTimeout(()=>c.abort(),8000); await fetch(u,{mode:'no-cors',signal:c.signal}); out.push(k+' ✓'); }
+    catch(e){ out.push(k+' ✗'); }
+  }
+  $('status').innerHTML = 'v3 · Kết quả kiểm tra mạng:<br>' + out.join(' · ') + '<br>(chụp màn hình gửi tao)';
 }
 
-function preload(src){ return new Promise(res=>{ const i=new Image(); i.onload=()=>res(true); i.onerror=()=>res(false); i.src=src; }); }
+function preload(src){ return new Promise(res=>{ const i=new Image(); i.onload=()=>res(i.naturalWidth/i.naturalHeight >= MIN_RATIO); i.onerror=()=>res(false); i.src=src; }); }
 
 async function next(){
   if(queue.length < 3) await refill();
   const a = queue.shift();
   if(!a){ setTimeout(next, 10000); return; }
   const src = a.src;
-  if(!(await preload(src))){ $('status').textContent = 'Ảnh không tải được, thử tranh khác…'; return next(); }
+  if(!(await preload(src))){ $('status').textContent = 'Bỏ qua tranh dọc/vuông, lấy tranh khác…'; return next(); }
   $('status').textContent = '';
   const img = $('img');
   img.classList.remove('on');
