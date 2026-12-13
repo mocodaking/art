@@ -46,20 +46,28 @@ let queue = [], count = 0, started = false, briefDoneDay = '', timer;
 const strip = h => (h||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
 const imgUrl = a => `https://www.artic.edu/iiif/2/${a.image_id}/full/1686,/0/default.jpg`;
 
+const CATS = ['Featured pictures of paintings from France','Featured pictures of paintings from Italy','Featured pictures of paintings from Spain','Featured pictures of paintings from Switzerland','Featured pictures of Christian paintings','Featured pictures of art','Featured pictures of paintings by Leonardo da Vinci'];
+const cont = {};
 async function refill(){
-  const t = TERMS[Math.floor(Math.random()*TERMS.length)];
-  const page = 1 + Math.floor(Math.random()*3);
-  const url = `https://api.artic.edu/api/v1/artworks/search?q=${encodeURIComponent(t)}&query%5Bterm%5D%5Bis_public_domain%5D=true&limit=40&page=${page}&fields=${FIELDS}`;
+  const cat = CATS[Math.floor(Math.random()*CATS.length)];
+  let url = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=categorymembers&gcmtype=file&gcmlimit=40&gcmtitle=' + encodeURIComponent('Category:'+cat) + '&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1600' + (cont[cat]?'&gcmcontinue='+encodeURIComponent(cont[cat]):'');
   try{
     $('status').textContent = 'Đang tải tranh…';
     const ctl = new AbortController(); const to = setTimeout(()=>ctl.abort(), 15000);
     const r = await fetch(url, {signal: ctl.signal}); clearTimeout(to);
     if(!r.ok) throw new Error('HTTP '+r.status);
     const j = await r.json();
-    const list = (j.data||[]).filter(a=>a.image_id);
+    cont[cat] = j.continue ? j.continue.gcmcontinue : '';
+    const pages = Object.values((j.query||{}).pages||{});
+    const list = pages.map(p=>{
+      const ii = (p.imageinfo||[])[0]; if(!ii||!ii.thumburl) return null;
+      const m = ii.extmetadata||{}; const v = k => strip((m[k]||{}).value);
+      if(!/\.(jpe?g|png)$/i.test(p.title)) return null;
+      return {src: ii.thumburl, title: v('ObjectName')||p.title.replace(/^File:/,'').replace(/\.\w+$/,''), artist: v('Artist'), meta: v('DateTimeOriginal'), fact: v('ImageDescription')};
+    }).filter(Boolean);
     list.sort(()=>Math.random()-.5);
     queue.push(...list);
-    $('status').textContent = list.length ? '' : 'API trả về 0 tranh, thử lại…';
+    $('status').textContent = list.length ? '' : 'Danh mục trống, thử lại…';
   }catch(e){ $('status').textContent = 'Lỗi tải danh sách tranh: ' + e.message + ' (thử lại sau 10s)'; }
 }
 
@@ -69,7 +77,7 @@ async function next(){
   if(queue.length < 3) await refill();
   const a = queue.shift();
   if(!a){ setTimeout(next, 10000); return; }
-  const src = imgUrl(a);
+  const src = a.src;
   if(!(await preload(src))){ $('status').textContent = 'Ảnh không tải được, thử tranh khác…'; return next(); }
   $('status').textContent = '';
   const img = $('img');
@@ -82,9 +90,8 @@ async function next(){
 }
 
 function showInfo(a){
-  const fact = strip(a.short_description);
-  const meta = [a.date_display, a.medium_display, a.place_of_origin].filter(Boolean).join(' · ');
-  $('info').innerHTML = `<b>${a.title||''}</b>${strip(a.artist_display).replace(/\n/g,' ')}<br><small>${meta}</small>` + (fact? `<br><br>${fact.slice(0,320)}${fact.length>320?'…':''}`:'');
+  const fact = a.fact||'';
+  $('info').innerHTML = `<b>${a.title}</b>${(a.artist||'').slice(0,120)}<br><small>${a.meta||''}</small>` + (fact? `<br><br>${fact.slice(0,320)}${fact.length>320?'…':''}`:'');
   $('info').classList.add('on');
   setTimeout(()=>$('info').classList.remove('on'), FACT_MS);
 }
